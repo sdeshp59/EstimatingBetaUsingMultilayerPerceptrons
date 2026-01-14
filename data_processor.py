@@ -8,7 +8,7 @@ import warnings
 
 warnings.simplefilter(action='ignore', category=FutureWarning)
 
-SEED = 42
+SEED = 20030910
 random.seed(SEED); np.random.seed(SEED)
 
 @dataclass
