@@ -225,9 +225,14 @@ class TestDataProcessor:
         # Prepare CRSP data
         crsp = processor._clean_crsp(sample_crsp_data)
 
-        # Prepare FF data
+        # Prepare FF data with all factors
         ff_data = pd.DataFrame({
             "date": pd.period_range("2010-01", periods=3, freq="M"),
+            "Mkt-RF": [0.025, 0.018, -0.005],
+            "SMB": [0.005, 0.003, -0.002],
+            "HML": [0.008, 0.006, -0.003],
+            "RMW": [0.004, 0.002, -0.001],
+            "CMA": [0.003, 0.001, -0.002],
             "RF": [0.001, 0.001, 0.0005],
         })
 
@@ -236,6 +241,37 @@ class TestDataProcessor:
         # Check rf column exists and is properly merged
         assert "rf" in result.columns
         assert not result["rf"].isna().all()
+
+        # Check all FF factors are merged
+        for col in ["Mkt-RF", "SMB", "HML", "RMW", "CMA"]:
+            assert col in result.columns
+            assert not result[col].isna().all()
+
+    def test_merge_ff_forward_fills_all_factors(self, processor):
+        """Test _merge_ff forward fills all FF factors"""
+        crsp = pd.DataFrame({
+            "date": pd.to_datetime(["2010-01-31", "2010-02-28", "2010-03-31", "2010-04-30"]),
+            "PERMNO": [12345, 12345, 12345, 12345],
+            "year_month": pd.period_range("2010-01", periods=4, freq="M"),
+        })
+
+        # FF data only has first 2 months
+        ff_data = pd.DataFrame({
+            "date": pd.period_range("2010-01", periods=2, freq="M"),
+            "Mkt-RF": [0.025, 0.018],
+            "SMB": [0.005, 0.003],
+            "HML": [0.008, 0.006],
+            "RMW": [0.004, 0.002],
+            "CMA": [0.003, 0.001],
+            "RF": [0.001, 0.001],
+        })
+
+        result = processor._merge_ff(crsp, ff_data)
+
+        # Last two rows should be forward filled
+        assert result["rf"].iloc[2] == 0.001
+        assert result["rf"].iloc[3] == 0.001
+        assert result["Mkt-RF"].iloc[3] == 0.018
 
     def test_features(self, processor):
         """Test _features method"""
@@ -303,6 +339,70 @@ class TestDataProcessor:
         for permno in permnos:
             stock_data = result[result["PERMNO"] == permno]
             assert len(stock_data) > 0
+
+    def test_make_lagged_features_with_ff(self, processor):
+        """Test make_lagged_features with Fama-French factors"""
+        df = pd.DataFrame({
+            "PERMNO": [12345] * 10,
+            "date": pd.date_range("2010-01-31", periods=10, freq="ME"),
+            "RETX": np.random.randn(10) * 0.05,
+            "vwretd": np.random.randn(10) * 0.03,
+            "split": ["train"] * 10,
+            "Mkt-RF": np.random.randn(10) * 0.02,
+            "SMB": np.random.randn(10) * 0.01,
+            "HML": np.random.randn(10) * 0.01,
+            "RMW": np.random.randn(10) * 0.01,
+            "CMA": np.random.randn(10) * 0.01,
+            "rf": np.random.randn(10) * 0.001,
+        })
+
+        w = 3
+        result, feat_cols = processor.make_lagged_features(df, w=w, with_ff=True)
+
+        # Check RETX lag columns
+        for k in range(w):
+            assert f"RETX_lag{k}" in feat_cols
+
+        # Check FF factor lag columns are included
+        ff_factors = ["Mkt-RF", "SMB", "HML", "RMW", "CMA", "rf"]
+        for factor in ff_factors:
+            for k in range(w):
+                assert f"{factor}_lag{k}" in feat_cols
+                assert f"{factor}_lag{k}" in result.columns
+
+        # Total features = w (RETX lags) + w * 6 (FF factor lags)
+        expected_num_features = w + w * 6
+        assert len(feat_cols) == expected_num_features
+
+    def test_make_lagged_features_with_ff_false(self, processor):
+        """Test make_lagged_features with with_ff=False excludes FF factors"""
+        df = pd.DataFrame({
+            "PERMNO": [12345] * 10,
+            "date": pd.date_range("2010-01-31", periods=10, freq="ME"),
+            "RETX": np.random.randn(10) * 0.05,
+            "vwretd": np.random.randn(10) * 0.03,
+            "split": ["train"] * 10,
+            "Mkt-RF": np.random.randn(10) * 0.02,
+            "SMB": np.random.randn(10) * 0.01,
+            "HML": np.random.randn(10) * 0.01,
+            "RMW": np.random.randn(10) * 0.01,
+            "CMA": np.random.randn(10) * 0.01,
+            "rf": np.random.randn(10) * 0.001,
+        })
+
+        w = 3
+        result, feat_cols = processor.make_lagged_features(df, w=w, with_ff=False)
+
+        # Only RETX lag columns should be present
+        assert len(feat_cols) == w
+        for k in range(w):
+            assert f"RETX_lag{k}" in feat_cols
+
+        # FF factor columns should not be in feat_cols
+        ff_factors = ["Mkt-RF", "SMB", "HML", "RMW", "CMA", "rf"]
+        for factor in ff_factors:
+            for k in range(w):
+                assert f"{factor}_lag{k}" not in feat_cols
 
     def test_create_sample(self, processor):
         """Test _create_sample method"""
@@ -379,6 +479,11 @@ class TestIntegration:
 
         ff = pd.DataFrame({
             "date": pd.period_range("2010-01", periods=2, freq="M"),
+            "Mkt-RF": [0.025, 0.018],
+            "SMB": [0.005, 0.003],
+            "HML": [0.008, 0.006],
+            "RMW": [0.004, 0.002],
+            "CMA": [0.003, 0.001],
             "RF": [0.001, 0.001],
         })
 

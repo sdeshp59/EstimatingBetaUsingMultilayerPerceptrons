@@ -87,9 +87,10 @@ class DataProcessor:
     
     def _merge_ff(self, crsp: pd.DataFrame, ff: pd.DataFrame) -> pd.DataFrame:
         ff_merge = ff.rename(columns={"date": "year_month"})
-        out = crsp.merge(ff_merge[["year_month", "RF"]], on="year_month", how="left")
+        out = crsp.merge(ff_merge[["year_month", "Mkt-RF", "SMB", "HML", "RMW", "CMA", "RF"]], on="year_month", how="left")
         out = out.rename(columns={"RF": "rf"})
-        out["rf"] = out["rf"].ffill()
+        for col in ["Mkt-RF", "SMB", "HML", "RMW", "CMA", "rf"]:
+            out[col] = out[col].ffill()
         return out
     
     def _features(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -121,18 +122,27 @@ class DataProcessor:
         sample = df.merge(sampled_firms, on=["industry", "PERMNO"], how="inner")
         return sample
     
-    def make_lagged_features(self, df: pd.DataFrame, w: int, ret_col: str = "RETX",
-                              mkt_col: str = "vwretd",id_col: str = "PERMNO", 
-                              date_col: str = "date"):
-        
+    @staticmethod
+    def make_lagged_features(df: pd.DataFrame, w: int, ret_col: str = "RETX",
+                              mkt_col: str = "vwretd",id_col: str = "PERMNO",
+                              date_col: str = "date", with_ff:bool=False):
+
         df = df.sort_values([id_col, date_col]).copy()
 
         for k in range(w):
             df[f"{ret_col}_lag{k}"] = df.groupby(id_col)[ret_col].shift(k)
 
+        feat_cols = [f"{ret_col}_lag{k}" for k in range(w)]
+
+        if with_ff:
+            ff_factors = ["Mkt-RF", "SMB", "HML", "RMW", "CMA", "rf"]
+            for factor in ff_factors:
+                for k in range(w):
+                    df[f"{factor}_lag{k}"] = df.groupby(id_col)[factor].shift(k)
+                    feat_cols.append(f"{factor}_lag{k}")
+
         df["r_next"]   = df.groupby(id_col)[ret_col].shift(-1)
         df["mkt_next"] = df.groupby(id_col)[mkt_col].shift(-1)
-        feat_cols = [f"{ret_col}_lag{k}" for k in range(w)]
         keep = df[feat_cols + ["r_next", "mkt_next"]].notna().all(axis=1)
         out = df.loc[keep, [id_col, date_col, "split"] + feat_cols + ["r_next", "mkt_next"]].reset_index(drop=True)
         return out, feat_cols
